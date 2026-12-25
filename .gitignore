@@ -1,0 +1,15 @@
+# Build directories
+build-host/
+build-raspi/
+
+# Object / binary artifacts
+*.o
+*.a
+*.so
+spot-clock
+
+# Editor / OS noise
+.vscode/
+.idea/
+*.swp
+.DS_Store
