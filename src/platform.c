@@ -6,6 +6,7 @@
 #include <fcntl.h>
 #include <linux/input.h>
 #include <linux/vt.h>
+#include <signal.h>
 #include <stdlib.h>
 #include <sys/ioctl.h>
 #include <unistd.h>
@@ -13,21 +14,34 @@
 #include "lvgl.h"
 
 /* ------------------------------------------------------------------ */
-/* Console cursor suppression                                          */
+/* Console cursor suppression + clean hand-back                        */
 /*                                                                     */
 /* The kernel console (fbcon) paints its blinking cursor into /dev/fb0 */
 /* on the active VT, so it shows through whatever the app draws. Claim */
-/* the console VT (like `chvt 1`) and hide the cursor (like            */
-/* `setterm -cursor off`) so the UI is the only thing on screen.       */
+/* the console VT and hide the cursor while the app runs; on exit,     */
+/* clear the screen so the frozen UI does not linger over the login    */
+/* console (there is no other way to clear it before someone logs in). */
 /* ------------------------------------------------------------------ */
 
 static int s_vt_fd = -1; /* kept open for the process lifetime */
 
-static void vt_restore_cursor(void)
+/* Clear the screen, home the cursor and make it visible again. Uses only
+ * write(), so it is safe to call from a signal handler. fbcon repaints
+ * the VT buffer on the clear, wiping the last UI frame from the display. */
+static void vt_restore_console(void)
 {
-    static const char show[] = "\033[?25h";
+    static const char restore[] = "\033[2J\033[H\033[?25h";
     if (s_vt_fd >= 0)
-        write(s_vt_fd, show, sizeof(show) - 1);
+        write(s_vt_fd, restore, sizeof(restore) - 1);
+}
+
+/* Die with the default disposition, but hand the console back first so a
+ * crash / SIGTERM / Ctrl-C does not leave the frozen UI on screen. */
+static void vt_on_signal(int sig)
+{
+    vt_restore_console();
+    signal(sig, SIG_DFL);
+    raise(sig);
 }
 
 static void vt_hide_console_cursor(void)
@@ -47,7 +61,10 @@ static void vt_hide_console_cursor(void)
         s_vt_fd = -1;
         return;
     }
-    atexit(vt_restore_cursor); /* bring the cursor back when the app exits */
+    atexit(vt_restore_console); /* clean hand-back on normal exit */
+    signal(SIGINT, vt_on_signal);
+    signal(SIGTERM, vt_on_signal);
+    signal(SIGHUP, vt_on_signal);
 }
 
 /* <linux/input.h> provides no bit-test helper for EVIOCGBIT bitmaps (there is
