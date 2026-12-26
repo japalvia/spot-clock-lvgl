@@ -55,8 +55,10 @@
 #define LV_USE_STDLIB_SPRINTF LV_STDLIB_BUILTIN
 
 #if LV_USE_STDLIB_MALLOC == LV_STDLIB_BUILTIN
-/** Size of the pool `lv_malloc()` allocates from. Needs to be at least 2kB (2048). */
-#define LV_MEM_SIZE 65536
+/** Size of the pool `lv_malloc()` allocates from. Needs to be at least 2kB (2048).
+ *  Must also fit the display driver's render buffer: the fbdev partial buffer is
+ *  LV_LINUX_FBDEV_BUFFER_SIZE lines * width * 2 bytes (~120 kB at 1024x600). */
+#define LV_MEM_SIZE 262144
 
 /** Place the pool at a fixed address instead of allocating it as a normal array.
  *  0: unused.
@@ -775,8 +777,10 @@
  */
 #define LV_USE_EXT_DATA 0
 
-/** Use `float` instead of `int32_t` for coordinates and values that need sub-pixel precision. */
-#define LV_USE_FLOAT 0
+/** Use `float` instead of `int32_t` for coordinates and values that need sub-pixel precision.
+ *  Enabled for this app: the 48-segment price ring uses 7.5° steps and the clock
+ *  hands/ticks need sub-pixel precision (lv_value_precise_t / lv_point_precise_t). */
+#define LV_USE_FLOAT 1
 
 /** Bind widgets to subject variables so they update automatically when the value changes. */
 #define LV_USE_OBSERVER 1
@@ -809,7 +813,7 @@
 #define LV_LOG_LEVEL LV_LOG_LEVEL_WARN
 
 /** If not set, the user needs to register a callback with lv_log_register_print_cb(). */
-#define LV_LOG_PRINTF 0
+#define LV_LOG_PRINTF 1
 
 /** Add a timestamp to each log */
 #define LV_LOG_USE_TIMESTAMP 1
