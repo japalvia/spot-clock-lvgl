@@ -5,10 +5,50 @@
 #if defined(SPOT_CLOCK_PI)
 #include <fcntl.h>
 #include <linux/input.h>
+#include <linux/vt.h>
+#include <stdlib.h>
 #include <sys/ioctl.h>
 #include <unistd.h>
 
 #include "lvgl.h"
+
+/* ------------------------------------------------------------------ */
+/* Console cursor suppression                                          */
+/*                                                                     */
+/* The kernel console (fbcon) paints its blinking cursor into /dev/fb0 */
+/* on the active VT, so it shows through whatever the app draws. Claim */
+/* the console VT (like `chvt 1`) and hide the cursor (like            */
+/* `setterm -cursor off`) so the UI is the only thing on screen.       */
+/* ------------------------------------------------------------------ */
+
+static int s_vt_fd = -1; /* kept open for the process lifetime */
+
+static void vt_restore_cursor(void)
+{
+    static const char show[] = "\033[?25h";
+    if (s_vt_fd >= 0)
+        write(s_vt_fd, show, sizeof(show) - 1);
+}
+
+static void vt_hide_console_cursor(void)
+{
+    s_vt_fd = open("/dev/tty1", O_RDWR | O_NOCTTY);
+    if (s_vt_fd < 0)
+        return; /* no console or no permission: keep running regardless */
+
+    /* Make sure the physical display shows tty1 (chvt 1 equivalent). */
+    if (ioctl(s_vt_fd, VT_ACTIVATE, 1) == 0)
+        ioctl(s_vt_fd, VT_WAITACTIVE, 1);
+
+    /* Hide the cursor and wipe leftover login-prompt text. */
+    static const char hide[] = "\033[?25l\033[2J";
+    if (write(s_vt_fd, hide, sizeof(hide) - 1) < 0) {
+        close(s_vt_fd);
+        s_vt_fd = -1;
+        return;
+    }
+    atexit(vt_restore_cursor); /* bring the cursor back when the app exits */
+}
 
 /* <linux/input.h> provides no bit-test helper for EVIOCGBIT bitmaps (there is
  * no standard EV_ISSET). The bitmap is an array of longs; on little-endian
@@ -67,6 +107,8 @@ static lv_indev_t *s_keyboard;
 int platform_init(void)
 {
 #if defined(SPOT_CLOCK_PI)
+    vt_hide_console_cursor(); /* before drawing anything, kill the console cursor */
+
     lv_display_t *disp = lv_linux_fbdev_create();
     if (disp == NULL) {
         fprintf(stderr, "failed to create fbdev display\n");
