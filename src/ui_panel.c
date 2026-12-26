@@ -151,12 +151,21 @@ void ui_panel_create(lv_obj_t *parent)
     lv_obj_add_event_cb(s_chart, chart_draw_cb, LV_EVENT_DRAW_MAIN, NULL);
 
     /* level labels (right-aligned, vertically centred on each gridline) */
+    lv_obj_t *level_labels[PRICE_LEVEL_COUNT];
     for (int lev = 1; lev <= PRICE_LEVEL_COUNT; lev++) {
         char txt[8];
         snprintf(txt, sizeof(txt), "%dc", lev * 10);
-        float pos = lev * 0.2f;
         lv_obj_t *l = make_label(parent, txt, &lv_font_spot_10, dim, 0, 0);
         lv_obj_set_size(l, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
+        level_labels[lev - 1] = l;
+    }
+    /* A freshly created object keeps zeroed coords until the first layout, so
+     * measuring before that yields 1x1 and misplaces every label.  Force one
+     * layout pass, then centre on the measured size. */
+    lv_obj_update_layout(parent);
+    for (int lev = 1; lev <= PRICE_LEVEL_COUNT; lev++) {
+        float pos = lev * 0.2f;
+        lv_obj_t *l = level_labels[lev - 1];
         int32_t w = lv_obj_get_width(l);
         int32_t h = lv_obj_get_height(l);
         lv_coord_t y_center = CHART_BASELINE - (lv_coord_t)(PLOT_H * pos);

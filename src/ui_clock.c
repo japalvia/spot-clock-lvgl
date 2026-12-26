@@ -112,11 +112,18 @@ static void dial_draw_cb(lv_event_t *e)
             dsc.opa = LV_OPA_COVER;
             lv_draw_arc(layer, &dsc);
         }
-        /* thin dark separators between segments (matches the 1px wedge stroke) */
+        /* Thin dark separators between segments (matches the 1px wedge stroke).
+         * The SW arc renderer truncates segment angles to whole degrees
+         * (lv_draw_sw_arc.c casts start/end to int32), so the rendered colour
+         * boundary between two slots lands on the integer LVGL angle below the
+         * boundary's exact angle.  Draw each separator at that same quantized
+         * angle: at the exact float angle the line drifts up to ~1 deg away
+         * from the boundary it separates (~4 px at ring radius). */
         lv_color_t sep = lv_color_hex(0x101214);
         for (int i = 0; i < PRICE_RING_SLOTS; i++) {
             float a = chart->ring_start_angle_degrees + i * SEG_DEG;
-            draw_radial(layer, a, RING_INNER_R - 1, RING_OUTER_R + 1, 1, sep);
+            float a_q = (float)(int32_t)ref_to_lvgl(a) + 90.0f;
+            draw_radial(layer, a_q, RING_INNER_R - 1, RING_OUTER_R + 1, 1, sep);
         }
         /* white "now" needle */
         draw_radial(layer, chart->now_angle_degrees, NOW_R - 11, NOW_R + 11, 4,
@@ -174,18 +181,28 @@ void ui_clock_create(lv_obj_t *parent)
      * of the hands). */
     static const char *nums[12] = {"12", "1", "2",  "3",  "4",  "5",
                                    "6",  "7", "8",  "9",  "10", "11"};
+    lv_obj_t *labels[12];
     for (int h = 0; h < 12; h++) {
-        float deg = h * 30.0f;
-        float cx = pt_x(NUMBER_R, deg);
-        float cy = pt_y(NUMBER_R, deg);
         lv_obj_t *label = lv_label_create(s_dial);
         lv_label_set_text(label, nums[h]);
         lv_obj_set_style_text_font(label, &lv_font_spot_30, 0);
         lv_obj_set_style_text_color(label, lv_color_hex(0xe8eaed), 0);
         lv_obj_set_size(label, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
-        int32_t w = lv_obj_get_width(label);
-        int32_t hgt = lv_obj_get_height(label);
-        lv_obj_set_pos(label, (lv_coord_t)(cx - w / 2.0f), (lv_coord_t)(cy - hgt / 2.0f));
+        labels[h] = label;
+    }
+    /* A freshly created object keeps zeroed coords until the first layout, so
+     * measuring before that yields 1x1 and puts every label's top-left corner
+     * on the hour mark.  Force one layout pass, then centre on the measured
+     * size. */
+    lv_obj_update_layout(s_dial);
+    for (int h = 0; h < 12; h++) {
+        float deg = h * 30.0f;
+        float cx = pt_x(NUMBER_R, deg);
+        float cy = pt_y(NUMBER_R, deg);
+        int32_t w = lv_obj_get_width(labels[h]);
+        int32_t hgt = lv_obj_get_height(labels[h]);
+        lv_obj_set_pos(labels[h], (lv_coord_t)(cx - w / 2.0f),
+                       (lv_coord_t)(cy - hgt / 2.0f));
     }
 }
 
