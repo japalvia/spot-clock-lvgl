@@ -8,6 +8,7 @@
 #include <linux/vt.h>
 #include <signal.h>
 #include <stdlib.h>
+#include <string.h>
 #include <sys/ioctl.h>
 #include <unistd.h>
 
@@ -19,20 +20,52 @@
 /* The kernel console (fbcon) paints its blinking cursor into /dev/fb0 */
 /* on the active VT, so it shows through whatever the app draws. Claim */
 /* the console VT and hide the cursor while the app runs; on exit,     */
-/* clear the screen so the frozen UI does not linger over the login    */
-/* console (there is no other way to clear it before someone logs in). */
+/* clear the screen and get the login prompt back so the console is    */
+/* usable again without anyone logging in first.                       */
 /* ------------------------------------------------------------------ */
 
 static int s_vt_fd = -1; /* kept open for the process lifetime */
 
-/* Clear the screen, home the cursor and make it visible again. Uses only
- * write(), so it is safe to call from a signal handler. fbcon repaints
- * the VT buffer on the clear, wiping the last UI frame from the display. */
+/* Hand the console back: clear the screen, home and show the cursor, and
+ * make the login prompt reappear. Only async-signal-safe calls, so this
+ * is safe from a signal handler.
+ *
+ * The prompt is brought back by SIGHUPing agetty, the foreground process
+ * on this tty: systemd's getty@ unit has Restart=always/RestartSec=0, so
+ * a fresh agetty spawns immediately and prints a new prompt (onto the
+ * screen we just cleared). The signal is deliberately narrow:
+ *   - skipped when the foreground is our own process group — the app was
+ *     started from a shell on this tty, which redraws its own prompt when
+ *     we exit (and signalling ourselves would just kill the app twice);
+ *   - only sent when the foreground group leader's /proc/<pid>/comm is
+ *     exactly "agetty" — a logged-in shell or login prompt is left alone. */
 static void vt_restore_console(void)
 {
     static const char restore[] = "\033[2J\033[H\033[?25h";
-    if (s_vt_fd >= 0)
-        write(s_vt_fd, restore, sizeof(restore) - 1);
+
+    if (s_vt_fd < 0)
+        return;
+    write(s_vt_fd, restore, sizeof(restore) - 1);
+
+    pid_t fg = 0;
+    if (ioctl(s_vt_fd, TIOCGPGRP, &fg) != 0 || fg <= 0 || fg == getpgrp())
+        return;
+
+    /* agetty called tcsetpgrp(getpid()), so the pg leader pid == pgid. */
+    char path[64];
+    snprintf(path, sizeof(path), "/proc/%d/comm", (int)fg);
+    int fd = open(path, O_RDONLY);
+    if (fd < 0)
+        return;
+    char comm[32] = {0};
+    ssize_t n = read(fd, comm, sizeof(comm) - 1);
+    close(fd);
+    if (n <= 0)
+        return;
+    while (n > 0 && (comm[n - 1] == '\n' || comm[n - 1] == '\r'))
+        n--;
+    if (n == 6 && memcmp(comm, "agetty", 6) == 0)
+        ioctl(s_vt_fd, TIOCSIG, SIGHUP);
 }
 
 /* Die with the default disposition, but hand the console back first so a
